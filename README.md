@@ -1,0 +1,43 @@
+# watchtower-eval
+
+Deterministic, zero-dependency Python CI scanner for AI-agent repositories. Catches indirect prompt injection & MCP tool poisoning (`WT-PI`), GPL/AGPL license risks (`WT-LIC`), and AI coding-agent pytest reward hacking (`WT-AST`) in milliseconds—with native **SARIF 2.1.0** output for GitHub Code Scanning.
+
+## Quick Start (CLI)
+
+```bash
+pip install watchtower-eval
+
+# Scan a repository (exits 1 if any HIGH severity findings exist)
+watchtower-eval scan .
+
+# Scan only files changed vs git HEAD (fast PR gate)
+watchtower-eval scan . --changed-only
+
+# Export SARIF 2.1.0 for GitHub Code Scanning
+watchtower-eval scan . --format sarif --output watchtower.sarif
+```
+
+## GitHub Action
+
+```yaml
+name: Watchtower Eval
+on: [push, pull_request]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  watchtower:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: B-Nischal/watchtower-eval@v0.1.0
+        with:
+          path: "."
+          changed-only: "false"
+          upload-sarif: "true"
+```
+
+## License
+MIT
