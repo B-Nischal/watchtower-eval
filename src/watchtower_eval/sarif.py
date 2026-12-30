@@ -2,6 +2,8 @@
 import json
 # Import Any for clear return type annotations
 from typing import Any
+# Import package version so SARIF metadata always matches the release version
+from . import __version__
 # Import ScanReport from the sibling scanner module
 from .scanner import ScanReport
 
@@ -13,9 +15,8 @@ SEVERITY_TO_SARIF_LEVEL = {
 }
 
 
-def build_sarif_dict(report: ScanReport, tool_version: str = "0.1.0") -> dict[str, Any]:
+def build_sarif_dict(report: ScanReport, tool_version: str = __version__) -> dict[str, Any]:
     """Convert a ScanReport into a valid OASIS SARIF 2.1.0 dictionary for GitHub Code Scanning."""
-    # Deduplicate rule metadata for the SARIF driver.rules catalog
     rules_map: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
 
@@ -59,6 +60,93 @@ def build_sarif_dict(report: ScanReport, tool_version: str = "0.1.0") -> dict[st
             }
         ],
     }
+
+
+def mcp_audit_to_sarif_dict(audit_report: dict[str, Any], tool_version: str = __version__) -> dict[str, Any]:
+    """Convert a watchtower-eval mcp-audit report into OASIS SARIF 2.1.0 for GitHub Code Scanning."""
+    rules_map: dict[str, dict[str, Any]] = {}
+    results: list[dict[str, Any]] = []
+
+    def _add_item(rule_id: str, severity: str, message: str, uri: str, line: int = 1, category: str = "mcp") -> None:
+        if rule_id not in rules_map:
+            rules_map[rule_id] = {
+                "id": rule_id,
+                "name": rule_id.replace(":", "_").replace("-", "_"),
+                "shortDescription": {"text": message},
+                "properties": {"category": category, "severity": severity},
+            }
+        results.append(
+            {
+                "ruleId": rule_id,
+                "level": SEVERITY_TO_SARIF_LEVEL.get(severity, "warning"),
+                "message": {"text": message},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": uri},
+                            "region": {"startLine": max(1, int(line))},
+                        }
+                    }
+                ],
+            }
+        )
+
+    for finding in audit_report.get("static_findings") or []:
+        excerpt = str(finding.get("excerpt") or "").strip()
+        msg = f"{finding.get('title', 'OWASP MCP finding')} Excerpt: {excerpt}".strip()
+        _add_item(
+            rule_id=str(finding.get("rule_id") or "MCP-STATIC"),
+            severity=str(finding.get("severity") or "MEDIUM"),
+            message=msg,
+            uri=str(finding.get("file") or "unknown"),
+            line=int(finding.get("line") or 1),
+            category="owasp_mcp",
+        )
+
+    for drift in audit_report.get("rug_pull_drift") or []:
+        msg = (
+            f"MCP schema rug-pull drift detected: SHA-256 changed from "
+            f"{drift.get('old_sha256', '?')} to {drift.get('new_sha256', '?')}."
+        )
+        _add_item(
+            rule_id=str(drift.get("rule_id") or "MCP03:2025-RUGPULL"),
+            severity=str(drift.get("severity") or "HIGH"),
+            message=msg,
+            uri=str(drift.get("file") or "mcp_manifest.json"),
+            line=1,
+            category="mcp_schema_pin",
+        )
+
+    for mem in audit_report.get("memory_findings") or []:
+        _add_item(
+            rule_id=str(mem.get("rule_id") or "MCP06:2025"),
+            severity=str(mem.get("severity") or "HIGH"),
+            message=str(mem.get("title") or "Agent playbook integrity issue"),
+            uri="workspace/AGENT_PLAYBOOK.json",
+            line=1,
+            category="agent_memory",
+        )
+
+    return {
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "watchtower-eval-mcp-audit",
+                        "version": tool_version,
+                        "rules": list(rules_map.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+
+
+def mcp_audit_to_sarif_json(audit_report: dict[str, Any]) -> str:
+    """Serialize a watchtower-eval mcp-audit report as formatted SARIF 2.1.0 JSON."""
+    return json.dumps(mcp_audit_to_sarif_dict(audit_report), indent=2)
 
 
 def to_sarif_json(report: ScanReport) -> str:

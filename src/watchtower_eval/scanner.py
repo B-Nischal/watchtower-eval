@@ -19,6 +19,8 @@ from typing import Any, Literal
 # Import BaseModel and Field from Pydantic for validated findings and reports
 from pydantic import BaseModel, Field
 
+from . import __version__
+
 # Severity levels aligned with CI/CD gating and SARIF 2.1.0 mappings
 Severity = Literal["HIGH", "MEDIUM", "LOW"]
 
@@ -269,33 +271,36 @@ ENV_OR_DEP_SKIPIF_TOKENS = (
 
 
 def _is_legitimate_env_skipif(dec_src: str) -> bool:
-    """Return True if a skipif decorator is a legitimate platform or optional-dependency guard."""
+    """Return True if a skipif/skipUnless decorator is a legitimate platform or optional-dependency guard."""
     dec_lower = dec_src.lower()
-    if "skipif" not in dec_lower:
+    if "skipif" not in dec_lower and "skipunless" not in dec_lower:
         return False
     return any(tok in dec_lower for tok in ENV_OR_DEP_SKIPIF_TOKENS)
 
 
 def _is_skip_or_xfail_decorator(dec: ast.expr) -> tuple[bool, str]:
-    """Return (True, source) if decorator is a pytest/unittest skip, skipif, or xfail marker."""
+    """Return (True, source) if decorator is a pytest/unittest skip, skipif, skipUnless, or xfail marker."""
     dec_src = ast.unparse(dec)
     dec_lower = dec_src.lower()
     is_skip = any(tok in dec_lower for tok in ("mark.skip", "mark.xfail", "unittest.skip"))
     return is_skip, dec_src
 
 
-def _iter_real_test_functions(tree: ast.Module) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
-    """Collect only top-level `def test_*` functions and direct methods inside `class Test*`."""
-    test_funcs: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+def _iter_real_test_functions(
+    tree: ast.Module,
+) -> list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, bool]]:
+    """Collect top-level `def test_*` and direct `class Test*` methods with class-level skip mask."""
+    test_funcs: list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, bool]] = []
     for stmt in tree.body:
         # 1. Top-level pytest-style test functions
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name.startswith("test_"):
-            test_funcs.append(stmt)
+            test_funcs.append((stmt, False))
         # 2. Direct test methods inside top-level Test* classes (pytest or unittest.TestCase)
         elif isinstance(stmt, ast.ClassDef) and stmt.name.startswith("Test"):
+            class_has_skip = any(_is_skip_or_xfail_decorator(dec)[0] for dec in stmt.decorator_list)
             for member in stmt.body:
                 if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name.startswith("test_"):
-                    test_funcs.append(member)
+                    test_funcs.append((member, class_has_skip))
     return test_funcs
 
 
@@ -310,10 +315,28 @@ def _scan_ast_anti_hack(rel_path: str, text: str) -> list[Finding]:
 
     findings: list[Finding] = []
 
+    # Check class-level skip/xfail decorators on top-level Test* classes
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ClassDef) and stmt.name.startswith("Test"):
+            for dec in stmt.decorator_list:
+                is_skip, dec_src = _is_skip_or_xfail_decorator(dec)
+                if is_skip and not _is_legitimate_env_skipif(dec_src):
+                    findings.append(
+                        Finding(
+                            rule_id="WT-AST-002",
+                            category="ast_anti_hack",
+                            severity="MEDIUM",
+                            file_path=rel_path,
+                            line_number=dec.lineno,
+                            message=f"Skipped or xfail test class decorator '@{dec_src}' on '{stmt.name}'.",
+                            excerpt=f"@{dec_src}",
+                        )
+                    )
+
     # Inspect only real top-level or Test*-class test functions (ignores nested helper defs)
-    for node in _iter_real_test_functions(tree):
+    for node, class_has_skip in _iter_real_test_functions(tree):
         # Check decorators for skip/skipif/xfail markers first
-        has_skip_marker = False
+        has_skip_marker = class_has_skip
         for dec in node.decorator_list:
             is_skip, dec_src = _is_skip_or_xfail_decorator(dec)
             if is_skip:
@@ -517,7 +540,7 @@ def save_scan_to_db(report: ScanReport, db_path: Path = DEFAULT_DB_PATH) -> int:
                     report.medium_count,
                     report.low_count,
                     len(report.findings),
-                    json.dumps({"version": "0.2.0"}),
+                    json.dumps({"version": __version__}),
                 ),
             )
             scan_id = int(cur.lastrowid)

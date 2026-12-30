@@ -4,6 +4,8 @@ import argparse
 import html
 # Import Path to point at workspace/watchtower_saas.db
 from pathlib import Path
+
+from . import __version__
 # Import Starlette ASGI building blocks (already installed in .venv)
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -83,7 +85,7 @@ def create_app(db_path: Path = DEFAULT_DB_PATH) -> Starlette:
   </style>
 </head>
 <body>
-  <h1>watchtower-eval — Local SaaS Dashboard (v0.2)</h1>
+  <h1>watchtower-eval — Local SaaS Dashboard</h1>
   <p>Deterministic indirect prompt-injection, license compliance, and AST anti-reward-hacking telemetry.</p>
   <div class="kpis">
     <div class="card"><div>Total Scans</div><div class="num">{total_scans}</div></div>
@@ -198,7 +200,7 @@ def create_app(db_path: Path = DEFAULT_DB_PATH) -> Starlette:
 
     async def api_health(request: Request) -> JSONResponse:
         # Fast health-check endpoint for local probes and smoke tests
-        return JSONResponse({"status": "ok", "service": "watchtower-eval", "version": "0.2.0"})
+        return JSONResponse({"status": "ok", "service": "watchtower-eval", "version": __version__})
 
     return Starlette(
         routes=[

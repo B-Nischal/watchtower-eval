@@ -4,17 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "watchtower-eval"
-version = "0.1.0"
-description = "Deterministic AI-agent security, license, and anti-reward-hacking CI scanner with SARIF 2.1.0 output."
+version = "0.2.0"
+description = "Deterministic AI-agent security, MCP rug-pull, license, and anti-reward-hacking CI scanner with SARIF 2.1.0 output."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.10"
 authors = [{ name = "Nischal Bhattarai" }]
 keywords = ["ai-agents", "security", "sarif", "mcp", "prompt-injection", "pytest", "ci", "ast"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -23,7 +22,10 @@ classifiers = [
     "Topic :: Security",
     "Topic :: Software Development :: Quality Assurance",
 ]
-dependencies = []
+dependencies = ["pydantic>=2.0"]
+
+[project.optional-dependencies]
+web = ["starlette>=0.36", "uvicorn>=0.27"]
 
 [project.scripts]
 watchtower-eval = "watchtower_eval.cli:main"
