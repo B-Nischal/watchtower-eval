@@ -87,13 +87,13 @@ runs:
 
     - name: Upload scan SARIF to GitHub Code Scanning
       if: inputs.upload-sarif == 'true' && always() && hashFiles(inputs.sarif-file) != ''
-      uses: github/codeql-action/upload-sarif@v3
+      uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: ${{ inputs.sarif-file }}
 
     - name: Upload MCP audit SARIF to GitHub Code Scanning
       if: inputs.run-mcp-audit == 'true' && inputs.upload-sarif == 'true' && always() && hashFiles(inputs.mcp-sarif-file) != ''
-      uses: github/codeql-action/upload-sarif@v3
+      uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: ${{ inputs.mcp-sarif-file }}
 
