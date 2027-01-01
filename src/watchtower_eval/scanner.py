@@ -430,7 +430,14 @@ def scan_directory(
         normalized_includes = {Path(p).as_posix().lstrip("./") for p in include_files}
 
     for path in candidates:
-        if not path.is_file():
+        # Block symlink traversal/escape outside the target repository root
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            resolved_path = path.resolve()
+            if not resolved_path.is_relative_to(base_dir):
+                continue
+        except OSError:
             continue
         # Skip ignored build, cache, and VCS directories
         if any(part in SKIP_DIRS for part in path.relative_to(base_dir).parts):
@@ -482,10 +489,12 @@ def scan_directory(
 
 
 def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
-    """Create the SQLite tables used by the watchtower-eval local SaaS dashboard."""
+    """Create the SQLite tables and indexes used by the watchtower-eval local SaaS dashboard."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # Use contextlib.closing so SQLite closes its file handle cleanly on exit
     with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
         with conn:
             conn.execute(
                 """
@@ -518,6 +527,7 @@ def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
                 )
                 """
             )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_findings_scan_id ON findings(scan_id)")
 
 
 def save_scan_to_db(report: ScanReport, db_path: Path = DEFAULT_DB_PATH) -> int:
@@ -566,14 +576,20 @@ def save_scan_to_db(report: ScanReport, db_path: Path = DEFAULT_DB_PATH) -> int:
     return scan_id
 
 
-def load_scan_history(db_path: Path = DEFAULT_DB_PATH, limit: int = 25) -> list[dict[str, Any]]:
-    """Return the most recent persisted scans from SQLite for the SaaS dashboard."""
+def load_scan_history(
+    db_path: Path = DEFAULT_DB_PATH,
+    limit: int = 25,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    """Return paginated persisted scans from SQLite for the local dashboard."""
     init_db(db_path)
+    safe_limit = max(1, min(100, int(limit)))
+    safe_offset = max(0, int(offset))
     with closing(sqlite3.connect(db_path)) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
-            "SELECT * FROM scans ORDER BY id DESC LIMIT ?",
-            (limit,),
+            "SELECT * FROM scans ORDER BY id DESC LIMIT ? OFFSET ?",
+            (safe_limit, safe_offset),
         ).fetchall()
         return [dict(row) for row in rows]
 

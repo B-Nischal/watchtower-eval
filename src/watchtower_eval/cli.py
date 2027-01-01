@@ -138,6 +138,24 @@ def build_parser() -> argparse.ArgumentParser:
     audit_parser.add_argument("--update-pins", action="store_true", help="Refresh SHA-256 pins for current manifests.")
     audit_parser.add_argument("--json", action="store_true", dest="as_json", help="Alias for --format json.")
 
+    # Subcommand 3: dashboard [--host ...] [--port ...] [--db-path ...] [--check-routes]
+    dash_parser = subparsers.add_parser(
+        "dashboard",
+        help="Launch the local Watchtower SaaS dashboard to inspect saved scans and start a Team trial.",
+    )
+    dash_parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
+    dash_parser.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765).")
+    dash_parser.add_argument(
+        "--db-path",
+        default=str(DEFAULT_DB_PATH),
+        help="SQLite database file path (default: workspace/watchtower_saas.db).",
+    )
+    dash_parser.add_argument(
+        "--check-routes",
+        action="store_true",
+        help="Verify dashboard routes and SQLite wiring offline without starting a server.",
+    )
+
     return parser
 
 
@@ -152,8 +170,9 @@ def main(argv: list[str] | None = None) -> int:
             include_files = get_git_changed_files(Path(args.path))
 
         report = scan_directory(args.path, include_files=include_files)
+        scan_id: int | None = None
         if args.save_db:
-            save_scan_to_db(report, db_path=Path(args.db_path))
+            scan_id = save_scan_to_db(report, db_path=Path(args.db_path))
 
         if args.format == "sarif":
             rendered = to_sarif_json(report)
@@ -168,6 +187,13 @@ def main(argv: list[str] | None = None) -> int:
             out_path.write_text(rendered, encoding="utf-8")
         else:
             print(rendered)
+
+        if scan_id is not None and args.format == "text":
+            print(
+                f"[watchtower-eval] Saved scan #{scan_id}. "
+                "Inspect findings & start a Team trial: watchtower-eval dashboard",
+                file=sys.stderr,
+            )
 
         return 1 if report.high_count > 0 else 0
 
@@ -201,6 +227,37 @@ def main(argv: list[str] | None = None) -> int:
             print(rendered)
 
         return 0 if result.get("passed") else 1
+
+    if args.command == "dashboard":
+        try:
+            import uvicorn
+            from .scanner import load_scan_history
+            from .web import create_app
+        except ImportError as exc:
+            print(
+                'Dashboard requires optional [web] extras. Install with: pip install "watchtower-eval[web]" '
+                f"({exc})",
+                file=sys.stderr,
+            )
+            return 2
+
+        db_path = Path(args.db_path)
+        app = create_app(db_path=db_path)
+        if args.check_routes:
+            route_paths = [getattr(r, "path", str(r)) for r in app.routes]
+            scans = load_scan_history(db_path=db_path, limit=5)
+            print(f"[watchtower-eval dashboard] Routes OK: {route_paths} | Saved scans: {len(scans)}")
+            return 0
+
+        if args.host not in {"127.0.0.1", "localhost", "::1"}:
+            print(
+                f"[watchtower-eval] WARNING: Binding unauthenticated dashboard to non-loopback host '{args.host}'. "
+                "Use 127.0.0.1 unless protected by a reverse proxy or VPN.",
+                file=sys.stderr,
+            )
+
+        uvicorn.run(app, host=args.host, port=args.port)
+        return 0
 
     return 0
 

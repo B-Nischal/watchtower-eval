@@ -2,16 +2,22 @@
 import argparse
 # Import html to escape all untrusted file paths, rules, and excerpts safely in HTML views
 import html
+# Import os to support env-configurable trial contact URL without hardcoding personal emails
+import os
 # Import Path to point at workspace/watchtower_saas.db
 from pathlib import Path
+# Import sys for non-loopback bind security warnings on stderr
+import sys
 
 from . import __version__
 # Import Starlette ASGI building blocks (already installed in .venv)
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
-# Import uvicorn to serve the local SaaS dashboard on 127.0.0.1:8765
+# Import uvicorn to serve the local dashboard on 127.0.0.1:8765
 import uvicorn
 # Import leak-free SQLite query helpers from scanner.py
 from .scanner import (
@@ -20,6 +26,44 @@ from .scanner import (
     load_scan_findings,
     load_scan_history,
 )
+
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Attach baseline HTTP security headers to every dashboard response."""
+
+    async def dispatch(self, request: Request, call_next) -> Response:
+        response = await call_next(request)
+        for header, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(header, value)
+        return response
+
+
+def _resolve_trial_url() -> str | None:
+    """Return a validated trial contact URL from WATCHTOWER_TRIAL_URL, or None if unset."""
+    candidate = os.environ.get("WATCHTOWER_TRIAL_URL", "").strip()
+    if candidate and candidate.startswith(("https://", "http://", "mailto:")):
+        return candidate
+    return None
+
+
+def _parse_bounded_int(raw: str | None, default: int, minimum: int, maximum: int) -> int:
+    """Parse an integer query parameter and clamp it safely within [minimum, maximum]."""
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return default
+    return max(minimum, min(maximum, value))
 
 
 def filter_findings(
@@ -41,7 +85,7 @@ def filter_findings(
 
 
 def create_app(db_path: Path = DEFAULT_DB_PATH) -> Starlette:
-    """Build the Starlette ASGI web app for the local watchtower-eval SaaS dashboard."""
+    """Build the Starlette ASGI web app for the local watchtower-eval dashboard."""
 
     async def index_page(request: Request) -> HTMLResponse:
         # Load recent scans from SQLite and compute aggregate severity KPIs
@@ -72,7 +116,7 @@ def create_app(db_path: Path = DEFAULT_DB_PATH) -> Starlette:
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>watchtower-eval SaaS Dashboard</title>
+  <title>watchtower-eval Local Dashboard</title>
   <style>
     body {{ font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 2rem auto; max-width: 1080px; color: #0f172a; background: #f8fafc; }}
     .kpis {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin: 1.5rem 0; }}
@@ -85,13 +129,20 @@ def create_app(db_path: Path = DEFAULT_DB_PATH) -> Starlette:
   </style>
 </head>
 <body>
-  <h1>watchtower-eval — Local SaaS Dashboard</h1>
-  <p>Deterministic indirect prompt-injection, license compliance, and AST anti-reward-hacking telemetry.</p>
+  <h1>watchtower-eval — Local Dashboard</h1>
+  <p>Deterministic indirect prompt-injection, license compliance, and AST anti-reward-hacking telemetry. Runs 100% locally with zero source-code upload.</p>
   <div class="kpis">
     <div class="card"><div>Total Scans</div><div class="num">{total_scans}</div></div>
     <div class="card"><div>HIGH Findings</div><div class="num" style="color:#dc2626">{total_high}</div></div>
     <div class="card"><div>MEDIUM Findings</div><div class="num" style="color:#d97706">{total_med}</div></div>
     <div class="card"><div>LOW Findings</div><div class="num">{total_low}</div></div>
+  </div>
+  <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-bottom:1.5rem;border-color:#bfdbfe;background:#eff6ff">
+    <div>
+      <strong>Need multi-repo SARIF policy packs &amp; custom MCP rules?</strong>
+      <div style="font-size:.9rem;color:#334155;margin-top:.2rem">Request an early team pilot for org-wide CI governance while keeping scans local to your runners.</div>
+    </div>
+    <a href="/trial" style="background:#2563eb;color:#fff;padding:.6rem 1rem;border-radius:8px;white-space:nowrap">Request Team Pilot &rarr;</a>
   </div>
   <table>
     <thead><tr><th>Scan</th><th>Target</th><th>Files</th><th>HIGH</th><th>MED</th><th>LOW</th><th>Timestamp</th></tr></thead>
@@ -107,26 +158,28 @@ def create_app(db_path: Path = DEFAULT_DB_PATH) -> Starlette:
         severity_filter = request.query_params.get("severity", "").strip().upper()
         rule_filter = request.query_params.get("rule", "").strip().upper()
 
-        # Load scan metadata banner and full findings from SQLite
+        # Load scan metadata banner and return 404 when the scan does not exist
         scan_meta = load_scan_by_id(scan_id=scan_id, db_path=db_path)
+        if scan_meta is None:
+            not_found = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><title>Scan #{scan_id} Not Found</title>
+<style>body {{ font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 2rem auto; max-width: 720px; color: #0f172a; background: #f8fafc; }} a {{ color: #2563eb; text-decoration: none; font-weight: 600; }}</style>
+</head><body>
+<p><a href="/">&larr; Back to Dashboard</a></p>
+<h1>Scan #{scan_id} not found</h1>
+<p>No saved scan record exists for ID #{scan_id} in this local SQLite database.</p>
+</body></html>"""
+            return HTMLResponse(not_found, status_code=404)
+
         all_findings = load_scan_findings(scan_id=scan_id, db_path=db_path)
         visible_findings = filter_findings(all_findings, severity=severity_filter, rule_id=rule_filter)
 
-        # Build the summary banner with target info, KPIs, and active filters
-        if scan_meta:
-            target_str = html.escape(str(scan_meta["target_path"]))
-            ts_str = html.escape(str(scan_meta["timestamp_utc"])[:19].replace("T", " "))
-            files_scanned = int(scan_meta["files_scanned"])
-            high_cnt = int(scan_meta["high_count"])
-            med_cnt = int(scan_meta["medium_count"])
-            low_cnt = int(scan_meta["low_count"])
-        else:
-            target_str = "Unknown target"
-            ts_str = "N/A"
-            files_scanned = 0
-            high_cnt = sum(1 for f in all_findings if f["severity"] == "HIGH")
-            med_cnt = sum(1 for f in all_findings if f["severity"] == "MEDIUM")
-            low_cnt = sum(1 for f in all_findings if f["severity"] == "LOW")
+        target_str = html.escape(str(scan_meta["target_path"]))
+        ts_str = html.escape(str(scan_meta["timestamp_utc"])[:19].replace("T", " "))
+        files_scanned = int(scan_meta["files_scanned"])
+        high_cnt = int(scan_meta["high_count"])
+        med_cnt = int(scan_meta["medium_count"])
+        low_cnt = int(scan_meta["low_count"])
 
         # Collect distinct rule IDs in this scan for quick dropdown selection
         distinct_rules = sorted({str(f["rule_id"]) for f in all_findings})
@@ -195,8 +248,52 @@ def create_app(db_path: Path = DEFAULT_DB_PATH) -> Starlette:
         return HTMLResponse(page)
 
     async def api_scans(request: Request) -> JSONResponse:
-        # Expose JSON scan history for automation or frontend clients
-        return JSONResponse({"scans": load_scan_history(db_path=db_path, limit=50)})
+        # Expose bounded, paginated JSON scan history for automation or frontend clients
+        limit = _parse_bounded_int(request.query_params.get("limit"), default=50, minimum=1, maximum=100)
+        offset = _parse_bounded_int(request.query_params.get("offset"), default=0, minimum=0, maximum=10_000)
+        scans = load_scan_history(db_path=db_path, limit=limit, offset=offset)
+        return JSONResponse({"scans": scans, "limit": limit, "offset": offset})
+
+    async def trial_page(request: Request) -> HTMLResponse:
+        # Render the honest, privacy-preserving Team Pilot onboarding page
+        scans = load_scan_history(db_path=db_path, limit=5)
+        scan_count = len(scans)
+        trial_url = _resolve_trial_url()
+        if trial_url:
+            cta_html = (
+                f'<p style="margin-top:1.25rem">'
+                f'<a class="btn" href="{html.escape(trial_url, quote=True)}" target="_blank" rel="noopener noreferrer">'
+                f"Open Team Pilot Request</a></p>"
+            )
+        else:
+            cta_html = (
+                '<p style="margin-top:1.25rem;padding:.85rem 1rem;background:#f1f5f9;border-radius:8px;font-size:.92rem">'
+                "Open a pilot request issue on <code>B-Nischal/watchtower-eval</code>, or set "
+                "<code>WATCHTOWER_TRIAL_URL</code> to point this button to your organization's onboarding link.</p>"
+            )
+
+        page = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><title>Team Pilot — watchtower-eval</title>
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 2rem auto; max-width: 780px; color: #0f172a; background: #f8fafc; }}
+  .card {{ background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.5rem 1.75rem; margin: 1.25rem 0; }}
+  a.btn {{ display: inline-block; background: #2563eb; color: #fff; padding: .65rem 1.1rem; border-radius: 8px; text-decoration: none; font-weight: 600; margin-right: .75rem; }}
+  li {{ margin: .45rem 0; }}
+</style>
+</head><body>
+<p><a href="/" style="color:#2563eb;text-decoration:none;font-weight:600">&larr; Back to Dashboard</a></p>
+<div class="card">
+  <h1 style="margin-top:0">Request a Watchtower Team Pilot</h1>
+  <p>You have <strong>{scan_count}</strong> recent local scan(s) in this dashboard. Watchtower Eval runs deterministically inside your local environment or GitHub Actions runners without uploading source code.</p>
+  <ul>
+    <li>Multi-repository SARIF 2.1.0 &amp; MCP schema rug-pull drift visibility</li>
+    <li>Custom rule packs &amp; PR gating tailored to your AI coding workflows</li>
+    <li>Direct engineering support during early-access pilot onboarding</li>
+  </ul>
+  {cta_html}
+</div>
+</body></html>"""
+        return HTMLResponse(page)
 
     async def api_health(request: Request) -> JSONResponse:
         # Fast health-check endpoint for local probes and smoke tests
@@ -206,15 +303,17 @@ def create_app(db_path: Path = DEFAULT_DB_PATH) -> Starlette:
         routes=[
             Route("/", index_page),
             Route("/scans/{scan_id:int}", scan_detail_page),
+            Route("/trial", trial_page),
             Route("/api/scans", api_scans),
             Route("/health", api_health),
-        ]
+        ],
+        middleware=[Middleware(SecurityHeadersMiddleware)],
     )
 
 
 def main() -> None:
-    """Serve the local SaaS dashboard or verify routes offline via --check-routes."""
-    parser = argparse.ArgumentParser(description="watchtower-eval Local SaaS Dashboard")
+    """Serve the local dashboard or verify routes offline via --check-routes."""
+    parser = argparse.ArgumentParser(description="watchtower-eval Local Dashboard")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
     parser.add_argument("--db-path", default=str(DEFAULT_DB_PATH), help="SQLite DB path")
@@ -231,6 +330,13 @@ def main() -> None:
         scans = load_scan_history(db_path=Path(args.db_path), limit=5)
         print(f"[watchtower-eval web] Routes OK: {route_paths} | Saved scans: {len(scans)}")
         return
+
+    if args.host not in LOOPBACK_HOSTS:
+        print(
+            f"[watchtower-eval] WARNING: Binding unauthenticated dashboard to non-loopback host '{args.host}'. "
+            "Use 127.0.0.1 unless protected by a reverse proxy or VPN.",
+            file=sys.stderr,
+        )
 
     uvicorn.run(app, host=args.host, port=args.port)
 

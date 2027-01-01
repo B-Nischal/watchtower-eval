@@ -53,9 +53,11 @@ runs:
 
     - name: Install watchtower-eval
       shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
       run: |
-        if [ -n "${{ inputs.version }}" ]; then
-          python -m pip install --no-cache-dir "watchtower-eval==${{ inputs.version }}"
+        if [ -n "$INPUT_VERSION" ]; then
+          python -m pip install --no-cache-dir "watchtower-eval==${INPUT_VERSION}"
         else
           python -m pip install --no-cache-dir watchtower-eval
         fi
@@ -63,9 +65,13 @@ runs:
     - name: Run watchtower-eval scan
       id: scan
       shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_CHANGED_ONLY: ${{ inputs.changed-only }}
       run: |
-        ARGS=(scan "${{ inputs.path }}" --format sarif --output "${{ inputs.sarif-file }}")
-        if [ "${{ inputs.changed-only }}" = "true" ]; then
+        ARGS=(scan "$INPUT_PATH" --format sarif --output "$INPUT_SARIF_FILE")
+        if [ "$INPUT_CHANGED_ONLY" = "true" ]; then
           ARGS+=(--changed-only)
         fi
         set +e
@@ -78,9 +84,12 @@ runs:
       id: mcp_audit
       if: inputs.run-mcp-audit == 'true'
       shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_MCP_SARIF_FILE: ${{ inputs.mcp-sarif-file }}
       run: |
         set +e
-        watchtower-eval mcp-audit "${{ inputs.path }}" --format sarif --output "${{ inputs.mcp-sarif-file }}"
+        watchtower-eval mcp-audit "$INPUT_PATH" --format sarif --output "$INPUT_MCP_SARIF_FILE"
         EXIT_CODE=$?
         set -e
         echo "exit_code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
@@ -99,12 +108,14 @@ runs:
 
     - name: Enforce HIGH severity gate
       shell: bash
+      env:
+        SCAN_RC: ${{ steps.scan.outputs.exit_code }}
+        MCP_RC: ${{ steps.mcp_audit.outputs.exit_code }}
+        RUN_MCP_AUDIT: ${{ inputs.run-mcp-audit }}
       run: |
-        SCAN_RC="${{ steps.scan.outputs.exit_code }}"
-        MCP_RC="${{ steps.mcp_audit.outputs.exit_code }}"
         if [ "${SCAN_RC:-0}" != "0" ]; then
           exit "${SCAN_RC}"
         fi
-        if [ "${{ inputs.run-mcp-audit }}" = "true" ] && [ "${MCP_RC:-0}" != "0" ]; then
+        if [ "$RUN_MCP_AUDIT" = "true" ] && [ "${MCP_RC:-0}" != "0" ]; then
           exit "${MCP_RC}"
         fi

@@ -27,9 +27,11 @@ Optional local dashboard extras:
 
 ```bash
 pip install "watchtower-eval[web]"
+watchtower-eval scan . --save-db
+watchtower-eval dashboard
 ```
 
-## GitHub Action (v0.2.0)
+## GitHub Action (v0.2.2)
 
 ```yaml
 name: Watchtower Eval
@@ -37,6 +39,7 @@ on: [push, pull_request]
 
 permissions:
   contents: read
+  actions: read
   security-events: write
 
 jobs:
@@ -44,13 +47,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: B-Nischal/watchtower-eval@v0.2.0
+      - uses: B-Nischal/watchtower-eval@v0.2.2
         with:
           path: "."
           changed-only: "false"
           run-mcp-audit: "true"
           upload-sarif: "true"
 ```
+
+## Security & Privacy
+`watchtower-eval` runs 100% locally or inside your CI runner with zero telemetry and zero source-code upload. See `SECURITY.md` for vulnerability reporting and secure defaults.
 
 ## License
 MIT

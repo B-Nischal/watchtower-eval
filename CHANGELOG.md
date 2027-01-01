@@ -2,6 +2,18 @@
 
 All notable changes to `watchtower-eval` are documented in this file.
 
+## [0.2.2] - 2027-01-01
+
+### Added
+- `watchtower-eval dashboard` CLI subcommand (`--host`, `--port`, `--db-path`, `--check-routes`) and local `/trial` onboarding page with env-configurable `WATCHTOWER_TRIAL_URL`.
+- Published `SECURITY.md` documenting supported versions, privacy-preserving local-by-default architecture, secure defaults, and private vulnerability reporting.
+- Bounded `?limit=&offset=` pagination on `/api/scans` and `load_scan_history()`, plus SQLite WAL mode, foreign keys, and `idx_findings_scan_id` index.
+
+### Security
+- Eliminated GitHub Actions shell script injection in `action.yml` by passing all workflow inputs and step outputs through `env:` blocks.
+- Blocked symlink traversal/escape outside the scan root in `scan_directory()`.
+- Added HTTP security headers middleware (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`), proper HTTP `404` responses on unknown `/scans/{scan_id}`, and a `stderr` warning when binding the local dashboard to a non-loopback host.
+
 ## [0.2.1] - 2027-01-01
 
 ### Fixed
