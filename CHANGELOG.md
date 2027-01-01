@@ -2,6 +2,13 @@
 
 All notable changes to `watchtower-eval` are documented in this file.
 
+## [0.2.1] - 2027-01-01
+
+### Fixed
+- Upgraded GitHub Action SARIF upload steps from `github/codeql-action/upload-sarif@v3` to `@v4` in a clean tagged release.
+- Shortened GitHub Action `description` to stay under GitHub Marketplace's 125-character cap.
+- Added `main` CI workflow with live public SARIF upload to verify GitHub Code Scanning ingestion.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

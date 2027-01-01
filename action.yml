@@ -1,5 +1,5 @@
 name: "Watchtower Eval — AI Agent Security & Anti-Reward-Hacking Scanner"
-description: "Deterministic CI scanner for indirect prompt injection, selected OWASP MCP rules (MCP01-03/05-08), and SARIF 2.1.0."
+description: "Prevent dangerous AI-generated changes in CI: prompt/MCP poisoning, test weakening & license gates with SARIF 2.1.0."
 author: "Nischal Bhattarai"
 branding:
   icon: "shield"
