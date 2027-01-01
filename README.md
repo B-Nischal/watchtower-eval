@@ -2,6 +2,17 @@
 
 Lightweight, deterministic Python CI scanner for AI-agent and MCP repositories. Catches indirect prompt injection & MCP tool poisoning (`WT-PI`), selected OWASP MCP security rules (`MCP01`, `MCP02`, `MCP03`, `MCP05`, `MCP06`, `MCP07`, `MCP08`) plus SHA-256 schema rug-pull / unpinned manifest drift, GPL/AGPL license blockers (`WT-LIC`), and AI coding-agent pytest reward hacking (`WT-AST`) in milliseconds—with native **SARIF 2.1.0** output for GitHub Code Scanning.
 
+## 60-Second Interactive Demo
+
+Try `watchtower-eval` end-to-end on a seeded sample repository (prompt injection, MCP tool poisoning, reward-hacking tests, and copyleft license check) without touching your own code:
+
+```bash
+pip install "watchtower-eval[web]"
+watchtower-eval demo
+```
+
+This creates an isolated sample repo, scans it into SQLite, and launches the local dashboard (`/`), scan detail view (`/scans/1`), and Team Pilot page (`/trial`). Pass `--no-serve` for a headless CLI preview.
+
 ## Quick Start (CLI)
 
 ```bash
@@ -23,7 +34,7 @@ watchtower-eval mcp-audit . --format sarif --output watchtower-mcp.sarif
 watchtower-eval mcp-audit . --update-pins
 ```
 
-Optional local dashboard extras:
+Optional local dashboard on your own repo:
 
 ```bash
 pip install "watchtower-eval[web]"
@@ -31,7 +42,7 @@ watchtower-eval scan . --save-db
 watchtower-eval dashboard
 ```
 
-## GitHub Action (v0.2.2)
+## GitHub Action (v0.2.3)
 
 ```yaml
 name: Watchtower Eval
@@ -47,7 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: B-Nischal/watchtower-eval@v0.2.2
+      - uses: B-Nischal/watchtower-eval@v0.2.3
         with:
           path: "."
           changed-only: "false"

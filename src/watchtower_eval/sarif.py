@@ -7,12 +7,25 @@ from . import __version__
 # Import ScanReport from the sibling scanner module
 from .scanner import ScanReport
 
+SARIF_SCHEMA_URL = "https://json.schemastore.org/sarif-2.1.0.json"
+
 # Map watchtower-eval severities to SARIF 2.1.0 result levels
 SEVERITY_TO_SARIF_LEVEL = {
     "HIGH": "error",
     "MEDIUM": "warning",
     "LOW": "note",
 }
+
+
+def _normalize_sarif_uri(raw_uri: str) -> str:
+    """Normalize artifact paths to forward-slash relative POSIX URIs for SARIF 2.1.0."""
+    cleaned = str(raw_uri or "unknown").replace("\\", "/").lstrip("./")
+    return cleaned or "unknown"
+
+
+def _escape_md_cell(text: str) -> str:
+    """Escape pipe characters and newlines so untrusted findings cannot break Markdown tables."""
+    return str(text).replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
 
 
 def build_sarif_dict(report: ScanReport, tool_version: str = __version__) -> dict[str, Any]:
@@ -37,7 +50,7 @@ def build_sarif_dict(report: ScanReport, tool_version: str = __version__) -> dic
                 "locations": [
                     {
                         "physicalLocation": {
-                            "artifactLocation": {"uri": finding.file_path},
+                            "artifactLocation": {"uri": _normalize_sarif_uri(finding.file_path)},
                             "region": {"startLine": max(1, int(finding.line_number))},
                         }
                     }
@@ -46,6 +59,7 @@ def build_sarif_dict(report: ScanReport, tool_version: str = __version__) -> dic
         )
 
     return {
+        "$schema": SARIF_SCHEMA_URL,
         "version": "2.1.0",
         "runs": [
             {
@@ -83,7 +97,7 @@ def mcp_audit_to_sarif_dict(audit_report: dict[str, Any], tool_version: str = __
                 "locations": [
                     {
                         "physicalLocation": {
-                            "artifactLocation": {"uri": uri},
+                            "artifactLocation": {"uri": _normalize_sarif_uri(uri)},
                             "region": {"startLine": max(1, int(line))},
                         }
                     }
@@ -128,6 +142,7 @@ def mcp_audit_to_sarif_dict(audit_report: dict[str, Any], tool_version: str = __
         )
 
     return {
+        "$schema": SARIF_SCHEMA_URL,
         "version": "2.1.0",
         "runs": [
             {
@@ -176,7 +191,7 @@ def to_markdown_report(report: ScanReport) -> str:
     lines.append("| Severity | Rule | File:Line | Message |")
     lines.append("| :--- | :--- | :--- | :--- |")
     for item in report.findings[:100]:
-        lines.append(
-            f"| **{item.severity}** | `{item.rule_id}` | `{item.file_path}:{item.line_number}` | {item.message} |"
-        )
+        loc = _escape_md_cell(f"{item.file_path}:{item.line_number}")
+        msg = _escape_md_cell(item.message)
+        lines.append(f"| **{item.severity}** | `{item.rule_id}` | `{loc}` | {msg} |")
     return "\n".join(lines)

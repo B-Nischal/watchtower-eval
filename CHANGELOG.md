@@ -2,6 +2,17 @@
 
 All notable changes to `watchtower-eval` are documented in this file.
 
+## [0.2.3] - 2027-01-01
+
+### Added
+- `watchtower-eval demo` 1-command interactive walkthrough (`--host`, `--port`, `--dir`, `--db-path`, `--no-serve`): seeds an isolated sample repository with realistic prompt-injection, MCP tool-poisoning, test reward-hacking, and AGPL license findings, saves the scan to SQLite, and launches the local dashboard and `/trial` onboarding page.
+- Adversarial evaluation test suite covering secret redaction, symlink/malformed-playbook resilience, SARIF URI/Markdown escaping, 100% attack-corpus recall, and zero false positives on clean/scoped-ignore repositories.
+
+### Security & Hardening
+- Redacted matched credential patterns (`[REDACTED]`) in `auditor.py` `MCP01:2025` findings before writing JSON, Markdown, or SARIF excerpts so live tokens are never echoed into CI logs or reports.
+- Added symlink escape protection, a 250 KB per-file size cap, POSIX `.as_posix()` pin paths, and malformed ACE playbook JSON error handling in `auditor.py`.
+- Added official SARIF 2.1.0 `$schema` URI, POSIX artifact URI normalization, and Markdown table pipe/newline escaping in `sarif.py`.
+
 ## [0.2.2] - 2027-01-01
 
 ### Added
