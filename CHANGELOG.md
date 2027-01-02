@@ -2,6 +2,13 @@
 
 All notable changes to `watchtower-eval` are documented in this file.
 
+## [0.2.4] - 2027-01-02
+
+### Added
+- **1-Click `/trial` Pilot Funnel:** `/trial` now renders a pre-filled **Open Pre-Filled Team Pilot Request on GitHub** button (carrying aggregate scan counts only, zero source code) plus an optional local form (`POST /trial` + `GET /api/trials`) backed by SQLite `trial_requests` while still honoring `WATCHTOWER_TRIAL_URL` overrides.
+- **Structured GitHub Issue Form:** Added `.github/ISSUE_TEMPLATE/team-pilot.yml` for 30-second Team Pilot requests.
+- **GitHub Actions Job Summary (`--github-summary`):** `watchtower-eval scan` now appends a scannable Markdown findings table and quickstart footer to `$GITHUB_STEP_SUMMARY` (enabled by default via `write-summary: "true"` in `action.yml`), giving private and public repo users immediate CI visibility even without GitHub Advanced Security.
+
 ## [0.2.3] - 2027-01-01
 
 ### Added

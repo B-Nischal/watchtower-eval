@@ -1,51 +1,49 @@
 # watchtower-eval
 
-Deterministic Python CLI and GitHub Action for scanning AI-agent and MCP repositories in CI. Outputs native SARIF 2.1.0 for GitHub Code Scanning.
+Lightweight, deterministic Python CI scanner for AI-agent and MCP repositories. Catches indirect prompt injection & MCP tool poisoning (`WT-PI`), selected OWASP MCP security rules (`MCP01`, `MCP02`, `MCP03`, `MCP05`, `MCP06`, `MCP07`, `MCP08`) plus SHA-256 schema rug-pull / unpinned manifest drift, GPL/AGPL license blockers (`WT-LIC`), and AI coding-agent pytest reward hacking (`WT-AST`) in milliseconds—with native **SARIF 2.1.0** output for GitHub Code Scanning.
 
-## What it checks
-- **Prompt injection & MCP tool poisoning (`WT-PI`):** Flags indirect prompt injection patterns and poisoned tool definitions.
-- **OWASP MCP security & manifest drift (`MCP01–03`, `MCP05–08`):** Audits MCP configs and tracks SHA-256 schema pins to catch unpinned or modified manifests.
-- **License blockers (`WT-LIC`):** Flags GPL/AGPL dependencies.
-- **Test reward hacking (`WT-AST`):** Detects pytest shortcuts or bypassed assertions introduced by coding agents.
+## 60-Second Interactive Demo
 
-## Try the demo
-Run it on a seeded sample repo without touching your own code:
+Try `watchtower-eval` end-to-end on a seeded sample repository (prompt injection, MCP tool poisoning, reward-hacking tests, and copyleft license check) without touching your own code:
 
 ```bash
 pip install "watchtower-eval[web]"
 watchtower-eval demo
 ```
 
-This creates a temporary sample repo, scans it into SQLite, and starts a local web dashboard (`/`, `/scans/1`, `/trial`). Add `--no-serve` to run it headless in the terminal.
+This creates an isolated sample repo, scans it into SQLite, and launches the local dashboard (`/`), scan detail view (`/scans/1`), and Team Pilot page (`/trial`). Pass `--no-serve` for a headless CLI preview.
 
-## Quick start (CLI)
+## Quick Start (CLI)
+
 ```bash
 pip install watchtower-eval
 
-# Scan a repo (exits 1 if any HIGH severity findings are reported)
+# Scan a repository (exits 1 if any HIGH severity findings exist)
 watchtower-eval scan .
 
-# Scan only files changed against git HEAD
+# Scan only files changed vs git HEAD (fast PR gate)
 watchtower-eval scan . --changed-only
 
 # Export SARIF 2.1.0 for GitHub Code Scanning
 watchtower-eval scan . --format sarif --output watchtower.sarif
 
-# Run OWASP MCP rules + SHA-256 manifest pinning audit
+# Run selected OWASP MCP rules (MCP01-03/05-08) + SHA-256 MCP manifest pinning audit
 watchtower-eval mcp-audit . --format sarif --output watchtower-mcp.sarif
 
-# Refresh SHA-256 schema pins after reviewing manifest changes
+# Explicitly refresh SHA-256 MCP schema pins after reviewed manifest changes
 watchtower-eval mcp-audit . --update-pins
 ```
 
-To view results in the local dashboard on your own repo:
+Optional local dashboard on your own repo:
+
 ```bash
 pip install "watchtower-eval[web]"
 watchtower-eval scan . --save-db
 watchtower-eval dashboard
 ```
 
-## GitHub Action
+## GitHub Action (v0.2.4)
+
 ```yaml
 name: Watchtower Eval
 on: [push, pull_request]
@@ -60,7 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: B-Nischal/watchtower-eval@v0.2.3
+      - uses: B-Nischal/watchtower-eval@v0.2.4
         with:
           path: "."
           changed-only: "false"
@@ -68,8 +66,8 @@ jobs:
           upload-sarif: "true"
 ```
 
-## Privacy & Security
-Runs locally or inside your CI runner with no telemetry or external code uploads. See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+## Security & Privacy
+`watchtower-eval` runs 100% locally or inside your CI runner with zero telemetry and zero source-code upload. See `SECURITY.md` for vulnerability reporting and secure defaults.
 
 ## License
 MIT

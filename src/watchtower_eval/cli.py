@@ -2,6 +2,8 @@
 import argparse
 # Import json to support --json output for mcp-audit
 import json
+# Import os to read GITHUB_STEP_SUMMARY when --github-summary is enabled
+import os
 # Import Path to support optional --output, --db-path, and git root resolution
 from pathlib import Path
 # Import subprocess to query git for modified and untracked files under --changed-only
@@ -14,7 +16,45 @@ import tempfile
 from .auditor import run_watchtower_eval
 # Import export formatters and scanner functions
 from .sarif import mcp_audit_to_sarif_json, to_json_report, to_markdown_report, to_sarif_json
-from .scanner import DEFAULT_DB_PATH, save_scan_to_db, scan_directory
+from .scanner import DEFAULT_DB_PATH, ScanReport, save_scan_to_db, scan_directory
+
+
+def format_github_step_summary(report: ScanReport, max_rows: int = 20) -> str:
+    """Render a compact Markdown report for GitHub Actions Job Summaries ($GITHUB_STEP_SUMMARY)."""
+    status = "FAIL (HIGH severity findings)" if report.high_count > 0 else "PASS"
+    lines = [
+        f"## Watchtower Eval Scan — {status}",
+        "",
+        f"- **Files scanned:** `{report.files_scanned}`",
+        f"- **Findings:** `{report.high_count}` HIGH · `{report.medium_count}` MEDIUM · `{report.low_count}` LOW",
+        "",
+    ]
+    if report.findings:
+        lines.extend(
+            [
+                "| Severity | Rule | Location | Message |",
+                "| --- | --- | --- | --- |",
+            ]
+        )
+        for item in report.findings[:max_rows]:
+            loc = f"{item.file_path}:{item.line_number}".replace("|", "\\|")
+            msg = item.message.replace("|", "\\|").replace("\n", " ")
+            lines.append(f"| **{item.severity}** | `{item.rule_id}` | `{loc}` | {msg} |")
+        remaining = len(report.findings) - max_rows
+        if remaining > 0:
+            lines.append(f"\n*...and {remaining} additional finding(s). Inspect the uploaded SARIF or local dashboard for full details.*")
+    else:
+        lines.append("No prompt-injection, license-compliance, or AST test-weakening findings detected.")
+
+    lines.extend(
+        [
+            "",
+            "> **Try locally in 60s:** `pip install 'watchtower-eval[web]' && watchtower-eval demo` · "
+            "Need multi-repo policy packs & custom MCP rules? Open a **Team Pilot** issue on `B-Nischal/watchtower-eval`.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def seed_demo_repo(base_dir: Path) -> Path:
@@ -115,7 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    # Subcommand 1: scan <path> --format text|json|sarif --save-db --changed-only
+    # Subcommand 1: scan <path> --format text|json|sarif --save-db --changed-only --github-summary
     scan_parser = subparsers.add_parser("scan", help="Scan a target directory or file.")
     scan_parser.add_argument("path", help="Path to the repository or file to scan.")
     scan_parser.add_argument(
@@ -143,6 +183,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--changed-only",
         action="store_true",
         help="Scan only files modified vs git HEAD plus untracked files (ideal for PR CI gating).",
+    )
+    scan_parser.add_argument(
+        "--github-summary",
+        action="store_true",
+        help="Append a Markdown findings table to $GITHUB_STEP_SUMMARY (or --summary-file).",
+    )
+    scan_parser.add_argument(
+        "--summary-file",
+        default=None,
+        help="Optional path to write the GitHub Step Summary Markdown (defaults to $GITHUB_STEP_SUMMARY).",
     )
 
     # Subcommand 2: mcp-audit <path> [--format text|json|sarif] [--output ...] [--update-pins]
@@ -240,6 +290,14 @@ def main(argv: list[str] | None = None) -> int:
             out_path.write_text(rendered, encoding="utf-8")
         else:
             print(rendered)
+
+        if args.github_summary or args.summary_file:
+            summary_target = args.summary_file or os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+            if summary_target:
+                summary_path = Path(summary_target)
+                summary_path.parent.mkdir(parents=True, exist_ok=True)
+                with summary_path.open("a", encoding="utf-8") as sf:
+                    sf.write(format_github_step_summary(report))
 
         if scan_id is not None and args.format == "text":
             print(

@@ -22,6 +22,10 @@ inputs:
     description: "Upload SARIF 2.1.0 report(s) to GitHub Code Scanning (true/false)."
     required: false
     default: "true"
+  write-summary:
+    description: "Write a Markdown findings table to the GitHub Actions Job Summary (true/false)."
+    required: false
+    default: "true"
   sarif-file:
     description: "Path for the generated scan SARIF report."
     required: false
@@ -69,10 +73,14 @@ runs:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_CHANGED_ONLY: ${{ inputs.changed-only }}
+        INPUT_WRITE_SUMMARY: ${{ inputs.write-summary }}
       run: |
         ARGS=(scan "$INPUT_PATH" --format sarif --output "$INPUT_SARIF_FILE")
         if [ "$INPUT_CHANGED_ONLY" = "true" ]; then
           ARGS+=(--changed-only)
+        fi
+        if [ "$INPUT_WRITE_SUMMARY" = "true" ]; then
+          ARGS+=(--github-summary)
         fi
         set +e
         watchtower-eval "${ARGS[@]}"

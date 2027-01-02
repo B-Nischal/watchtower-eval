@@ -528,6 +528,66 @@ def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
                 """
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_findings_scan_id ON findings(scan_id)")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS trial_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp_utc TEXT NOT NULL,
+                    org_name TEXT NOT NULL,
+                    repo_count TEXT NOT NULL,
+                    ai_tools TEXT NOT NULL,
+                    contact TEXT NOT NULL,
+                    notes TEXT NOT NULL
+                )
+                """
+            )
+
+
+def save_trial_request(
+    org_name: str,
+    repo_count: str,
+    ai_tools: str,
+    contact: str = "",
+    notes: str = "",
+    db_path: Path = DEFAULT_DB_PATH,
+) -> int:
+    """Persist a local Team Pilot request profile to SQLite and return its ID."""
+    init_db(db_path)
+    ts = datetime.now(timezone.utc).isoformat()
+    with closing(sqlite3.connect(db_path)) as conn:
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO trial_requests (
+                    timestamp_utc, org_name, repo_count, ai_tools, contact, notes
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ts,
+                    org_name.strip()[:120],
+                    repo_count.strip()[:40],
+                    ai_tools.strip()[:200],
+                    contact.strip()[:120],
+                    notes.strip()[:500],
+                ),
+            )
+            return int(cur.lastrowid)
+
+
+def load_trial_requests(
+    db_path: Path = DEFAULT_DB_PATH,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Return recent local Team Pilot request records from SQLite."""
+    init_db(db_path)
+    safe_limit = max(1, min(100, int(limit)))
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM trial_requests ORDER BY id DESC LIMIT ?",
+            (safe_limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
 
 def save_scan_to_db(report: ScanReport, db_path: Path = DEFAULT_DB_PATH) -> int:

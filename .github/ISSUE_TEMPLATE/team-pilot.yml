@@ -1,0 +1,53 @@
+name: Team Pilot Request
+description: Request early access to multi-repo SARIF policy packs, custom MCP rules, and CI onboarding support.
+title: "[Team Pilot]: "
+labels: ["team-pilot"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying **watchtower-eval**! Scans always run 100% locally or inside your own CI runners with zero source-code upload. Share a few details below so we can set up your pilot.
+
+  - type: input
+    id: org
+    attributes:
+      label: Team or Organization
+      placeholder: "Acme AI Engineering"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: repos
+    attributes:
+      label: Active Repositories
+      options:
+        - "1-5"
+        - "6-25"
+        - "26-100"
+        - "100+"
+    validations:
+      required: true
+
+  - type: input
+    id: ai_tools
+    attributes:
+      label: AI Coding Tools & MCP Agents Used
+      placeholder: "Cursor, Claude Code, GitHub Copilot, Codex, custom MCP servers..."
+    validations:
+      required: true
+
+  - type: input
+    id: contact
+    attributes:
+      label: Best Contact (GitHub handle, LinkedIn, or work contact)
+      placeholder: "@your-handle"
+    validations:
+      required: false
+
+  - type: textarea
+    id: scan_summary
+    attributes:
+      label: Optional Local Scan Summary (aggregate counts only — never paste secrets or source code)
+      placeholder: "Example: 120 files scanned -> 2 HIGH, 3 MEDIUM"
+    validations:
+      required: false

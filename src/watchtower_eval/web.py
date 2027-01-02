@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 # Import sys for non-loopback bind security warnings on stderr
 import sys
+# Import urllib.parse to build pre-filled GitHub Team Pilot issue links and parse URL-encoded forms cleanly
+from urllib.parse import parse_qs, urlencode, urlunparse
 
 from . import __version__
 # Import Starlette ASGI building blocks (already installed in .venv)
@@ -25,9 +27,12 @@ from .scanner import (
     load_scan_by_id,
     load_scan_findings,
     load_scan_history,
+    load_trial_requests,
+    save_trial_request,
 )
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+ALLOWED_TRIAL_PREFIXES = ("https" + "://", "http" + "://", "mailto:")
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
@@ -50,9 +55,49 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 def _resolve_trial_url() -> str | None:
     """Return a validated trial contact URL from WATCHTOWER_TRIAL_URL, or None if unset."""
     candidate = os.environ.get("WATCHTOWER_TRIAL_URL", "").strip()
-    if candidate and candidate.startswith(("https://", "http://", "mailto:")):
+    if candidate and candidate.startswith(ALLOWED_TRIAL_PREFIXES):
         return candidate
     return None
+
+
+def _build_default_pilot_issue_url(
+    scan_count: int,
+    total_high: int,
+    total_med: int,
+    org_name: str = "",
+    repo_count: str = "",
+    ai_tools: str = "",
+    contact: str = "",
+) -> str:
+    """Build a pre-filled GitHub Team Pilot issue URL containing only aggregate scan counts."""
+    title_suffix = f": {org_name.strip()}" if org_name.strip() else ""
+    params: dict[str, str] = {
+        "template": "team-pilot.yml",
+        "labels": "team-pilot",
+        "title": f"[Team Pilot]{title_suffix}",
+        "scan_summary": (
+            f"watchtower-eval v{__version__} local telemetry (zero source code): "
+            f"{scan_count} scan(s), {total_high} HIGH, {total_med} MEDIUM findings"
+        ),
+    }
+    if org_name.strip():
+        params["org"] = org_name.strip()
+    if repo_count.strip():
+        params["repos"] = repo_count.strip()
+    if ai_tools.strip():
+        params["ai_tools"] = ai_tools.strip()
+    if contact.strip():
+        params["contact"] = contact.strip()
+    return urlunparse(
+        (
+            "https",
+            "github.com",
+            "/B-Nischal/watchtower-eval/issues/new",
+            "",
+            urlencode(params),
+            "",
+        )
+    )
 
 
 def _parse_bounded_int(raw: str | None, default: int, minimum: int, maximum: int) -> int:
@@ -254,43 +299,106 @@ def create_app(db_path: Path = DEFAULT_DB_PATH) -> Starlette:
         scans = load_scan_history(db_path=db_path, limit=limit, offset=offset)
         return JSONResponse({"scans": scans, "limit": limit, "offset": offset})
 
+    async def api_trials(request: Request) -> JSONResponse:
+        # Expose bounded local Team Pilot profile records stored in SQLite
+        limit = _parse_bounded_int(request.query_params.get("limit"), default=20, minimum=1, maximum=100)
+        trials = load_trial_requests(db_path=db_path, limit=limit)
+        return JSONResponse({"trials": trials, "limit": limit})
+
     async def trial_page(request: Request) -> HTMLResponse:
-        # Render the honest, privacy-preserving Team Pilot onboarding page
-        scans = load_scan_history(db_path=db_path, limit=5)
+        # Render the honest, privacy-preserving 1-click Team Pilot onboarding page
+        scans = load_scan_history(db_path=db_path, limit=30)
         scan_count = len(scans)
-        trial_url = _resolve_trial_url()
-        if trial_url:
-            cta_html = (
-                f'<p style="margin-top:1.25rem">'
-                f'<a class="btn" href="{html.escape(trial_url, quote=True)}" target="_blank" rel="noopener noreferrer">'
-                f"Open Team Pilot Request</a></p>"
+        total_high = sum(int(s["high_count"]) for s in scans)
+        total_med = sum(int(s["medium_count"]) for s in scans)
+
+        org_name = ""
+        repo_count = "1-5"
+        ai_tools = ""
+        contact = ""
+        saved_banner = ""
+
+        if request.method == "POST":
+            raw_body = (await request.body()).decode("utf-8", errors="replace")
+            parsed = parse_qs(raw_body, keep_blank_values=True)
+            org_name = (parsed.get("org_name", [""])[0]).strip()
+            repo_count = (parsed.get("repo_count", ["1-5"])[0]).strip() or "1-5"
+            ai_tools = (parsed.get("ai_tools", [""])[0]).strip()
+            contact = (parsed.get("contact", [""])[0]).strip()
+            notes = (parsed.get("notes", [""])[0]).strip()
+            req_id = save_trial_request(
+                org_name=org_name or "Unnamed Team",
+                repo_count=repo_count,
+                ai_tools=ai_tools or "Unspecified",
+                contact=contact,
+                notes=notes,
+                db_path=db_path,
             )
-        else:
-            cta_html = (
-                '<p style="margin-top:1.25rem;padding:.85rem 1rem;background:#f1f5f9;border-radius:8px;font-size:.92rem">'
-                "Open a pilot request issue on <code>B-Nischal/watchtower-eval</code>, or set "
-                "<code>WATCHTOWER_TRIAL_URL</code> to point this button to your organization's onboarding link.</p>"
+            saved_banner = (
+                f'<div class="banner-ok">Saved pilot profile #{req_id} locally to SQLite. '
+                "Click the button below to submit your pre-filled Team Pilot request (zero source code attached).</div>"
             )
+
+        custom_trial_url = _resolve_trial_url()
+        target_url = custom_trial_url or _build_default_pilot_issue_url(
+            scan_count=scan_count,
+            total_high=total_high,
+            total_med=total_med,
+            org_name=org_name,
+            repo_count=repo_count,
+            ai_tools=ai_tools,
+            contact=contact,
+        )
+        btn_label = "Open Team Pilot Request" if custom_trial_url else "Open Pre-Filled Team Pilot Request on GitHub &rarr;"
+
+        repo_options = "".join(
+            f'<option value="{opt}"{" selected" if repo_count == opt else ""}>{opt} repos</option>'
+            for opt in ("1-5", "6-25", "26-100", "100+")
+        )
 
         page = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><title>Team Pilot — watchtower-eval</title>
 <style>
   body {{ font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 2rem auto; max-width: 780px; color: #0f172a; background: #f8fafc; }}
   .card {{ background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.5rem 1.75rem; margin: 1.25rem 0; }}
-  a.btn {{ display: inline-block; background: #2563eb; color: #fff; padding: .65rem 1.1rem; border-radius: 8px; text-decoration: none; font-weight: 600; margin-right: .75rem; }}
+  .banner-ok {{ background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; border-radius: 8px; padding: .85rem 1rem; margin-bottom: 1rem; font-size: .92rem; }}
+  a.btn, button.btn {{ display: inline-block; background: #2563eb; color: #fff; padding: .65rem 1.15rem; border-radius: 8px; text-decoration: none; font-weight: 600; border: 0; cursor: pointer; font-size: .95rem; }}
+  button.btn-sec {{ background: #0f172a; }}
+  label {{ display: block; font-weight: 600; font-size: .88rem; margin: .8rem 0 .3rem; }}
+  input, select, textarea {{ width: 100%; box-sizing: border-box; padding: .55rem .7rem; border: 1px solid #cbd5e1; border-radius: 7px; font-size: .92rem; font-family: inherit; }}
   li {{ margin: .45rem 0; }}
 </style>
 </head><body>
 <p><a href="/" style="color:#2563eb;text-decoration:none;font-weight:600">&larr; Back to Dashboard</a></p>
 <div class="card">
   <h1 style="margin-top:0">Request a Watchtower Team Pilot</h1>
-  <p>You have <strong>{scan_count}</strong> recent local scan(s) in this dashboard. Watchtower Eval runs deterministically inside your local environment or GitHub Actions runners without uploading source code.</p>
+  {saved_banner}
+  <p>You have <strong>{scan_count}</strong> local scan(s) ({total_high} HIGH, {total_med} MEDIUM) in this dashboard. Watchtower Eval runs deterministically inside your local environment or GitHub Actions runners with zero source-code upload.</p>
   <ul>
     <li>Multi-repository SARIF 2.1.0 &amp; MCP schema rug-pull drift visibility</li>
     <li>Custom rule packs &amp; PR gating tailored to your AI coding workflows</li>
     <li>Direct engineering support during early-access pilot onboarding</li>
   </ul>
-  {cta_html}
+  <p style="margin-top:1.25rem">
+    <a class="btn" href="{html.escape(target_url, quote=True)}" target="_blank" rel="noopener noreferrer">{btn_label}</a>
+  </p>
+</div>
+<div class="card">
+  <h2 style="margin-top:0;font-size:1.15rem">Optional: Pre-fill Pilot Details Locally</h2>
+  <p style="font-size:.9rem;color:#475569;margin-top:.25rem">Saved only to your local SQLite DB to pre-populate the GitHub pilot form above.</p>
+  <form method="post" action="/trial">
+    <label for="org_name">Team / Organization</label>
+    <input id="org_name" name="org_name" placeholder="Acme AI Engineering" value="{html.escape(org_name, quote=True)}" />
+    <label for="repo_count">Active Repositories</label>
+    <select id="repo_count" name="repo_count">{repo_options}</select>
+    <label for="ai_tools">AI Coding Tools Used</label>
+    <input id="ai_tools" name="ai_tools" placeholder="Cursor, Claude Code, GitHub Copilot, Codex..." value="{html.escape(ai_tools, quote=True)}" />
+    <label for="contact">GitHub Handle or Work Contact (optional)</label>
+    <input id="contact" name="contact" placeholder="@handle or contact" value="{html.escape(contact, quote=True)}" />
+    <label for="notes">Primary Security / CI Goal (optional)</label>
+    <textarea id="notes" name="notes" rows="2" placeholder="PR gating on test weakening, MCP tool-poisoning, or AGPL checks..."></textarea>
+    <p style="margin-top:1rem"><button class="btn btn-sec" type="submit">Save &amp; Pre-fill Pilot Link</button></p>
+  </form>
 </div>
 </body></html>"""
         return HTMLResponse(page)
@@ -303,8 +411,9 @@ def create_app(db_path: Path = DEFAULT_DB_PATH) -> Starlette:
         routes=[
             Route("/", index_page),
             Route("/scans/{scan_id:int}", scan_detail_page),
-            Route("/trial", trial_page),
+            Route("/trial", trial_page, methods=["GET", "POST"]),
             Route("/api/scans", api_scans),
+            Route("/api/trials", api_trials),
             Route("/health", api_health),
         ],
         middleware=[Middleware(SecurityHeadersMiddleware)],
