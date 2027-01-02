@@ -19,13 +19,28 @@ from .sarif import mcp_audit_to_sarif_json, to_json_report, to_markdown_report, 
 from .scanner import DEFAULT_DB_PATH, ScanReport, save_scan_to_db, scan_directory
 
 
-def format_github_step_summary(report: ScanReport, max_rows: int = 20) -> str:
+def _should_fail_exit(high_count: int, medium_count: int, fail_on: str) -> bool:
+    """Return True when findings meet or exceed the configured --fail-on gate."""
+    if fail_on == "none":
+        return False
+    if fail_on == "medium":
+        return high_count > 0 or medium_count > 0
+    return high_count > 0
+
+
+def format_github_step_summary(report: ScanReport, max_rows: int = 20, fail_on: str = "high") -> str:
     """Render a compact Markdown report for GitHub Actions Job Summaries ($GITHUB_STEP_SUMMARY)."""
-    status = "FAIL (HIGH severity findings)" if report.high_count > 0 else "PASS"
+    if _should_fail_exit(report.high_count, report.medium_count, fail_on):
+        gate_label = "HIGH/MEDIUM" if fail_on == "medium" else "HIGH"
+        status = f"FAIL ({gate_label} severity findings)"
+    elif fail_on == "none" and (report.high_count > 0 or report.medium_count > 0 or report.low_count > 0):
+        status = "AUDIT (non-blocking)"
+    else:
+        status = "PASS"
     lines = [
         f"## Watchtower Eval Scan — {status}",
         "",
-        f"- **Files scanned:** `{report.files_scanned}`",
+        f"- **Files scanned:** `{report.files_scanned}` · **Gate (`fail-on`):** `{fail_on}`",
         f"- **Findings:** `{report.high_count}` HIGH · `{report.medium_count}` MEDIUM · `{report.low_count}` LOW",
         "",
     ]
@@ -57,18 +72,66 @@ def format_github_step_summary(report: ScanReport, max_rows: int = 20) -> str:
     return "\n".join(lines)
 
 
-def format_mcp_github_step_summary(result: dict[str, object], max_rows: int = 20) -> str:
+def _collect_mcp_findings(result: dict[str, object]) -> list[dict[str, object]]:
+    """Flatten static, rug-pull drift, and playbook findings from run_watchtower_eval()."""
+    items: list[dict[str, object]] = []
+    for finding in result.get("static_findings") or []:  # type: ignore[union-attr]
+        if not isinstance(finding, dict):
+            continue
+        items.append(
+            {
+                "severity": str(finding.get("severity", "MEDIUM")).upper(),
+                "rule_id": str(finding.get("rule_id") or "MCP-STATIC"),
+                "file": str(finding.get("file") or "."),
+                "line": int(finding.get("line") or 1),
+                "message": str(finding.get("title") or finding.get("message") or "OWASP MCP finding"),
+            }
+        )
+    for drift in result.get("rug_pull_drift") or []:  # type: ignore[union-attr]
+        if not isinstance(drift, dict):
+            continue
+        items.append(
+            {
+                "severity": str(drift.get("severity", "HIGH")).upper(),
+                "rule_id": str(drift.get("rule_id") or "MCP03:2025-RUGPULL"),
+                "file": str(drift.get("file") or "mcp_manifest.json"),
+                "line": 1,
+                "message": "MCP schema SHA-256 rug-pull drift detected.",
+            }
+        )
+    for mem in result.get("memory_findings") or []:  # type: ignore[union-attr]
+        if not isinstance(mem, dict):
+            continue
+        items.append(
+            {
+                "severity": str(mem.get("severity", "HIGH")).upper(),
+                "rule_id": str(mem.get("rule_id") or "MCP06:2025"),
+                "file": "workspace/AGENT_PLAYBOOK.json",
+                "line": 1,
+                "message": str(mem.get("title") or "Agent playbook integrity issue"),
+            }
+        )
+    return items
+
+
+def format_mcp_github_step_summary(result: dict[str, object], max_rows: int = 20, fail_on: str = "high") -> str:
     """Render a compact Markdown MCP audit report for GitHub Actions Job Summaries."""
     passed = bool(result.get("passed"))
-    status = "PASS" if passed else "FAIL (HIGH severity MCP findings)"
-    findings = result.get("findings")
-    findings_list = findings if isinstance(findings, list) else []
-    high_cnt = sum(1 for f in findings_list if isinstance(f, dict) and str(f.get("severity", "")).upper() == "HIGH")
-    med_cnt = sum(1 for f in findings_list if isinstance(f, dict) and str(f.get("severity", "")).upper() == "MEDIUM")
+    findings_list = _collect_mcp_findings(result)
+    high_cnt = sum(1 for f in findings_list if str(f.get("severity", "")).upper() == "HIGH")
+    med_cnt = sum(1 for f in findings_list if str(f.get("severity", "")).upper() == "MEDIUM")
+    failed_gate = (fail_on != "none") and ((not passed) or _should_fail_exit(high_cnt, med_cnt, fail_on))
+    if failed_gate:
+        gate_label = "HIGH/MEDIUM" if fail_on == "medium" else "HIGH"
+        status = f"FAIL ({gate_label} severity MCP findings)"
+    elif fail_on == "none" and findings_list:
+        status = "AUDIT (non-blocking)"
+    else:
+        status = "PASS"
     lines = [
         f"## Watchtower Eval MCP Audit — {status}",
         "",
-        f"- **Findings:** `{high_cnt}` HIGH · `{med_cnt}` MEDIUM · `{len(findings_list)}` total",
+        f"- **Findings:** `{high_cnt}` HIGH · `{med_cnt}` MEDIUM · `{len(findings_list)}` total · **Gate (`fail-on`):** `{fail_on}`",
         "",
     ]
     if findings_list:
@@ -79,14 +142,12 @@ def format_mcp_github_step_summary(result: dict[str, object], max_rows: int = 20
             ]
         )
         for item in findings_list[:max_rows]:
-            if not isinstance(item, dict):
-                continue
             sev = str(item.get("severity", "INFO")).upper()
-            rule = str(item.get("rule_id") or item.get("owasp_id") or "MCP")
-            fpath = str(item.get("file") or item.get("file_path") or ".")
-            line_no = item.get("line") or item.get("line_number") or 1
+            rule = str(item.get("rule_id") or "MCP")
+            fpath = str(item.get("file") or ".")
+            line_no = item.get("line") or 1
             loc = f"{fpath}:{line_no}".replace("|", "\\|")
-            msg = str(item.get("message") or item.get("title") or "").replace("|", "\\|").replace("\n", " ")
+            msg = str(item.get("message") or "").replace("|", "\\|").replace("\n", " ")
             lines.append(f"| **{sev}** | `{rule}` | `{loc}` | {msg} |")
     else:
         lines.append("No OWASP MCP security or SHA-256 schema rug-pull findings detected.")
@@ -239,6 +300,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional path to write the GitHub Step Summary Markdown (defaults to $GITHUB_STEP_SUMMARY).",
     )
+    scan_parser.add_argument(
+        "--fail-on",
+        choices=("high", "medium", "none"),
+        default="high",
+        help="Minimum severity that exits non-zero: high (default), medium, or none (non-blocking audit mode).",
+    )
 
     # Subcommand 2: mcp-audit <path> [--format text|json|sarif] [--output ...] [--update-pins]
     audit_parser = subparsers.add_parser(
@@ -271,6 +338,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--summary-file",
         default=None,
         help="Optional path to write the GitHub Step Summary Markdown (defaults to $GITHUB_STEP_SUMMARY).",
+    )
+    audit_parser.add_argument(
+        "--fail-on",
+        choices=("high", "medium", "none"),
+        default="high",
+        help="Minimum severity that exits non-zero: high (default), medium, or none (non-blocking audit mode).",
     )
 
     # Subcommand 3: dashboard [--host ...] [--port ...] [--db-path ...] [--check-routes]
@@ -352,7 +425,7 @@ def main(argv: list[str] | None = None) -> int:
                 summary_path = Path(summary_target)
                 summary_path.parent.mkdir(parents=True, exist_ok=True)
                 with summary_path.open("a", encoding="utf-8") as sf:
-                    sf.write(format_github_step_summary(report))
+                    sf.write(format_github_step_summary(report, fail_on=args.fail_on))
 
         if scan_id is not None and args.format == "text":
             print(
@@ -361,7 +434,7 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
 
-        return 1 if report.high_count > 0 else 0
+        return 1 if _should_fail_exit(report.high_count, report.medium_count, args.fail_on) else 0
 
     if args.command == "mcp-audit":
         target = Path(args.path).resolve()
@@ -398,9 +471,16 @@ def main(argv: list[str] | None = None) -> int:
                 summary_path = Path(summary_target)
                 summary_path.parent.mkdir(parents=True, exist_ok=True)
                 with summary_path.open("a", encoding="utf-8") as sf:
-                    sf.write(format_mcp_github_step_summary(result))
+                    sf.write(format_mcp_github_step_summary(result, fail_on=args.fail_on))
 
-        return 0 if result.get("passed") else 1
+        if args.fail_on == "none":
+            return 0
+        findings_list = _collect_mcp_findings(result)
+        high_cnt = sum(1 for f in findings_list if str(f.get("severity", "")).upper() == "HIGH")
+        med_cnt = sum(1 for f in findings_list if str(f.get("severity", "")).upper() == "MEDIUM")
+        if (not result.get("passed")) or _should_fail_exit(high_cnt, med_cnt, args.fail_on):
+            return 1
+        return 0
 
     if args.command == "dashboard":
         try:

@@ -2,6 +2,16 @@
 
 All notable changes to `watchtower-eval` are documented in this file.
 
+## [0.2.5] - 2027-01-02
+
+### Added
+- **Configurable Severity Gate (`--fail-on {high,medium,none}`):** Added `--fail-on` to both `watchtower-eval scan` and `watchtower-eval mcp-audit` plus `fail-on` input in `action.yml` (default `"high"`), enabling non-blocking week-1 onboarding (`fail-on: "none"`, labeled `AUDIT (non-blocking)` in GitHub Job Summaries) and strict gating (`fail-on: "medium"`).
+- **JS/TS Test Reward-Hacking Rules (`WT-JS-001`, `WT-JS-002`, `WT-JS-003`):** Added deterministic detection for trivial constant assertions, skipped tests/suites, and emptied test bodies in `*.test.*`, `*.spec.*`, and `__tests__/` JS/TS files, with `// watchtower: ignore[...]` inline suppression support.
+- **Public End-to-End CI & Verification Table:** Added `.github/workflows/ci.yml` verifying `--fail-on {high,medium,none}`, JS/TS anti-hack rules, and `mcp-audit` gates on every push/PR, plus a public CI & dogfood verification table in `README.md`.
+
+### Fixed
+- **MCP Audit GitHub Job Summary:** Fixed `format_mcp_github_step_summary()` to flatten `static_findings`, `rug_pull_drift`, and `memory_findings` so MCP audit Job Summaries accurately report all findings and counts.
+
 ## [0.2.4] - 2027-01-02
 
 ### Added

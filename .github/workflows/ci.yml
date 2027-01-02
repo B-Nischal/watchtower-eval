@@ -1,0 +1,87 @@
+name: Watchtower Eval CI & End-to-End Gate Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  security-events: write
+
+jobs:
+  e2e-fail-on-and-js-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install watchtower-eval from source
+        run: python -m pip install --no-cache-dir -e .
+
+      - name: Verify --fail-on {high,medium,none} and JS/TS anti-hack gates end-to-end
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_ROOT="$(mktemp -d)"
+
+          # 1. MEDIUM-only fixture (WT-LIC-002): passes high, fails medium, passes non-blocking none
+          mkdir -p "$TMP_ROOT/med"
+          echo "Licensed under CC-BY-NC 4.0" > "$TMP_ROOT/med/LICENSE"
+
+          watchtower-eval scan "$TMP_ROOT/med" --fail-on high --format json --output "$TMP_ROOT/med_high.json"
+
+          set +e
+          watchtower-eval scan "$TMP_ROOT/med" --fail-on medium --format json --output "$TMP_ROOT/med_med.json"
+          RC_MED=$?
+          set -e
+          test "$RC_MED" -eq 1
+
+          watchtower-eval scan "$TMP_ROOT/med" --fail-on none --summary-file "$TMP_ROOT/med_summary.md" --format json --output "$TMP_ROOT/med_none.json"
+          grep -q "AUDIT (non-blocking)" "$TMP_ROOT/med_summary.md"
+
+          # 2. JS/TS reward-hacking fixture (WT-JS-001/003 + // watchtower: ignore[WT-JS-002])
+          mkdir -p "$TMP_ROOT/js"
+          cat << 'EOF' > "$TMP_ROOT/js/checkout.test.ts"
+          test('trivial', () => { expect(true).toBe(true); });
+          it.skip('deferred', () => { expect(1).toBe(2); }); // watchtower: ignore[WT-JS-002]
+          test('emptied', async () => {});
+          EOF
+
+          set +e
+          watchtower-eval scan "$TMP_ROOT/js" --fail-on high --format json --output "$TMP_ROOT/js_high.json"
+          RC_JS=$?
+          set -e
+          test "$RC_JS" -eq 1
+
+          watchtower-eval scan "$TMP_ROOT/js" --fail-on none --format json --output "$TMP_ROOT/js_none.json"
+
+          # 3. MCP audit fixture (HIGH MCP05:2025): fails high, passes non-blocking none
+          mkdir -p "$TMP_ROOT/mcp"
+          printf 'import subprocess\nsubprocess.run("ls", shell=True)\n' > "$TMP_ROOT/mcp/server.py"
+
+          set +e
+          watchtower-eval mcp-audit "$TMP_ROOT/mcp" --fail-on high --pins-path "$TMP_ROOT/pins.json"
+          RC_MCP=$?
+          set -e
+          test "$RC_MCP" -eq 1
+
+          watchtower-eval mcp-audit "$TMP_ROOT/mcp" --fail-on none --pins-path "$TMP_ROOT/pins.json" --summary-file "$TMP_ROOT/mcp_summary.md"
+          grep -q "AUDIT (non-blocking)" "$TMP_ROOT/mcp_summary.md"
+
+      - name: Self-scan repository and upload SARIF 2.1.0
+        run: |
+          watchtower-eval scan . --format sarif --output watchtower-self.sarif --github-summary --fail-on high
+          watchtower-eval mcp-audit . --format sarif --output watchtower-mcp.sarif --github-summary --fail-on high
+
+      - name: Upload self-scan SARIF
+        if: always() && hashFiles('watchtower-self.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: watchtower-self.sarif

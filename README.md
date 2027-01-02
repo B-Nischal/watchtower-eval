@@ -23,6 +23,12 @@ pip install watchtower-eval
 # Scan a repository (exits 1 if any HIGH severity findings exist)
 watchtower-eval scan .
 
+# Week-1 non-blocking audit mode (writes findings & Job Summary, exits 0)
+watchtower-eval scan . --fail-on none
+
+# Strict gate (fails on HIGH or MEDIUM findings)
+watchtower-eval scan . --fail-on medium
+
 # Scan only files changed vs git HEAD (fast PR gate)
 watchtower-eval scan . --changed-only
 
@@ -44,7 +50,7 @@ watchtower-eval scan . --save-db
 watchtower-eval dashboard
 ```
 
-## GitHub Action (v0.2.4)
+## GitHub Action (v0.2.5)
 
 ```yaml
 name: Watchtower Eval
@@ -60,13 +66,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: B-Nischal/watchtower-eval@v0.2.4
+      - uses: B-Nischal/watchtower-eval@v0.2.5
         with:
           path: "."
           changed-only: "false"
           run-mcp-audit: "true"
           upload-sarif: "true"
+          fail-on: "high" # use "none" for week-1 non-blocking audit mode, or "medium" for strict gating
 ```
+
+## Verified CI & Dogfood Evidence
+
+| Repository | Visibility | Ref / Commit | Workflow Run | Result |
+| :--- | :--- | :--- | :--- | :--- |
+| `B-Nischal/watchtower-eval` | Public | `v0.2.4` (`e2d0166`) | `#53264157894` (SARIF CI) | PASS (39s) |
+| `B-Nischal/sms-smishing-leakage-audit` | Public | `753644e` (`@v0.2.4`) | `#53264844494` | PASS (21s) |
+| `B-Nischal/AgentForge` | Private / internal dogfood | `@v0.2.4` | `#53264836084` | PASS (12s) |
+| `B-Nischal/circlAI` | Private / internal dogfood | `3f57cbb` (`@v0.2.4`) | `#53264840483` | PASS (22s) |
 
 ## Security & Privacy
 `watchtower-eval` runs 100% locally or inside your CI runner with zero telemetry and zero source-code upload. See `SECURITY.md` for vulnerability reporting and secure defaults.

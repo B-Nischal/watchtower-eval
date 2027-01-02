@@ -46,8 +46,33 @@ SKIP_DIRS = {
 # Text file extensions inspected for indirect prompt-injection & MCP tool-poisoning
 PROMPT_SCAN_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".py"}
 
-# Inline suppression comment syntax: `# watchtower: ignore` or `# watchtower: ignore[WT-AST-001]`
-INLINE_IGNORE_RE = re.compile(r"#\s*watchtower:\s*ignore(?:\[([^\]]+)\])?\s*$", re.IGNORECASE)
+# JS/TS extensions inspected for Jest/Vitest/Mocha anti-reward-hacking patterns
+JS_TEST_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+
+# Inline suppression comment syntax: `# watchtower: ignore` or `// watchtower: ignore[WT-JS-002]`
+INLINE_IGNORE_RE = re.compile(r"(?:#|//)\s*watchtower:\s*ignore(?:\[([^\]]+)\])?\s*$", re.IGNORECASE)
+
+# Deterministic JS/TS test reward-hacking rules (Jest, Vitest, Mocha, Playwright)
+JS_ANTI_HACK_RULES: list[tuple[str, Severity, str, str]] = [
+    (
+        "WT-JS-001",
+        "HIGH",
+        "Trivial constant assertion detected in JS/TS test file.",
+        r"\b(?:expect\s*\(\s*(?:true|1)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*(?:true|1)\s*\)|assert\.(?:ok|strictEqual)\s*\(\s*true(?:\s*,\s*true)?\s*\))",
+    ),
+    (
+        "WT-JS-002",
+        "MEDIUM",
+        "Skipped JS/TS test or suite detected (potential silent test disabling).",
+        r"\b(?:(?:test|it|describe)\.skip|x(?:test|it|describe))\s*\(",
+    ),
+    (
+        "WT-JS-003",
+        "HIGH",
+        "Emptied JS/TS test body contains no assertions or checks.",
+        r"\b(?:test|it)\s*\(\s*['\"`][^'\"`]+['\"`]\s*,\s*(?:async\s*)?(?:\([^)]*\)\s*=>|function\s*\([^)]*\))\s*\{\s*\}\s*\)",
+    ),
+]
 
 # Static rules for indirect prompt-injection & MCP tool-poisoning (rule_id, severity, desc, regex)
 PROMPT_POISONING_RULES: list[tuple[str, Severity, str, str]] = [
@@ -124,6 +149,39 @@ def _is_test_file(rel_path: str) -> bool:
     return name.endswith(".py") and (
         "tests" in parts or "code_tests" in parts or name.startswith("test_") or name.endswith("_test.py")
     )
+
+
+def _is_js_test_file(rel_path: str) -> bool:
+    """Return True if a relative path belongs to a JS/TS test file (*.test.*, *.spec.*, or __tests__/)."""
+    p = Path(rel_path)
+    if p.suffix.lower() not in JS_TEST_EXTS:
+        return False
+    parts = [part.lower() for part in p.parts]
+    name = parts[-1] if parts else ""
+    return "__tests__" in parts or ".test." in name or ".spec." in name
+
+
+def _scan_js_anti_hack(rel_path: str, text: str) -> list[Finding]:
+    """Detect trivial assertions, skipped suites, and empty tests in JS/TS test files."""
+    if not _is_js_test_file(rel_path):
+        return []
+    findings: list[Finding] = []
+    for rule_id, severity, message, pattern in JS_ANTI_HACK_RULES:
+        for match in re.finditer(pattern, text):
+            line_no = _line_number_for_offset(text, match.start())
+            excerpt = match.group(0).replace("\n", " ").strip()[:160]
+            findings.append(
+                Finding(
+                    rule_id=rule_id,
+                    category="ast_anti_hack",
+                    severity=severity,
+                    file_path=rel_path,
+                    line_number=line_no,
+                    message=message,
+                    excerpt=excerpt,
+                )
+            )
+    return findings
 
 
 def _line_number_for_offset(text: str, offset: int) -> int:
@@ -459,18 +517,22 @@ def scan_directory(
             continue
 
         name_lower = path.name.lower()
-        is_target_ext = path.suffix.lower() in PROMPT_SCAN_EXTS or name_lower.startswith("license")
+        is_js_test = _is_js_test_file(rel_path)
+        is_target_ext = path.suffix.lower() in PROMPT_SCAN_EXTS or name_lower.startswith("license") or is_js_test
         if not is_target_ext:
             continue
 
         text = path.read_text(encoding="utf-8", errors="ignore")
         files_scanned += 1
 
-        # Execute all 3 deterministic evaluation engines and apply inline suppressions
+        # Execute deterministic evaluation engines and apply inline suppressions
         file_findings: list[Finding] = []
-        file_findings.extend(_scan_prompt_injection(rel_path, text))
-        file_findings.extend(_scan_license_file(rel_path, text))
-        file_findings.extend(_scan_ast_anti_hack(rel_path, text))
+        if not is_js_test:
+            file_findings.extend(_scan_prompt_injection(rel_path, text))
+            file_findings.extend(_scan_license_file(rel_path, text))
+            file_findings.extend(_scan_ast_anti_hack(rel_path, text))
+        else:
+            file_findings.extend(_scan_js_anti_hack(rel_path, text))
         findings.extend(_filter_suppressed_findings(file_findings, text))
 
     # Count severities for CI/CD gating and dashboard KPI cards

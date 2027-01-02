@@ -26,6 +26,10 @@ inputs:
     description: "Write a Markdown findings table to the GitHub Actions Job Summary (true/false)."
     required: false
     default: "true"
+  fail-on:
+    description: "Minimum severity that fails the workflow: high (default), medium, or none (non-blocking audit mode)."
+    required: false
+    default: "high"
   sarif-file:
     description: "Path for the generated scan SARIF report."
     required: false
@@ -74,8 +78,9 @@ runs:
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_CHANGED_ONLY: ${{ inputs.changed-only }}
         INPUT_WRITE_SUMMARY: ${{ inputs.write-summary }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        ARGS=(scan "$INPUT_PATH" --format sarif --output "$INPUT_SARIF_FILE")
+        ARGS=(scan "$INPUT_PATH" --format sarif --output "$INPUT_SARIF_FILE" --fail-on "${INPUT_FAIL_ON:-high}")
         if [ "$INPUT_CHANGED_ONLY" = "true" ]; then
           ARGS+=(--changed-only)
         fi
@@ -96,8 +101,9 @@ runs:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_MCP_SARIF_FILE: ${{ inputs.mcp-sarif-file }}
         INPUT_WRITE_SUMMARY: ${{ inputs.write-summary }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        MCP_ARGS=(mcp-audit "$INPUT_PATH" --format sarif --output "$INPUT_MCP_SARIF_FILE")
+        MCP_ARGS=(mcp-audit "$INPUT_PATH" --format sarif --output "$INPUT_MCP_SARIF_FILE" --fail-on "${INPUT_FAIL_ON:-high}")
         if [ "$INPUT_WRITE_SUMMARY" = "true" ]; then
           MCP_ARGS+=(--github-summary)
         fi
