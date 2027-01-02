@@ -2,6 +2,8 @@
 
 Lightweight, deterministic Python CI scanner for AI-agent and MCP repositories. Catches indirect prompt injection & MCP tool poisoning (`WT-PI`), selected OWASP MCP security rules (`MCP01`, `MCP02`, `MCP03`, `MCP05`, `MCP06`, `MCP07`, `MCP08`) plus SHA-256 schema rug-pull / unpinned manifest drift, GPL/AGPL license blockers (`WT-LIC`), and AI coding-agent pytest reward hacking (`WT-AST`) in milliseconds—with native **SARIF 2.1.0** output for GitHub Code Scanning.
 
+> **Try it in your browser (zero install, 100% client-side):** [https://b-nischal.github.io/watchtower-eval/](https://b-nischal.github.io/watchtower-eval/)
+
 ## 60-Second Interactive Demo
 
 Try `watchtower-eval` end-to-end on a seeded sample repository (prompt injection, MCP tool poisoning, reward-hacking tests, and copyleft license check) without touching your own code:

@@ -95,9 +95,14 @@ runs:
       env:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_MCP_SARIF_FILE: ${{ inputs.mcp-sarif-file }}
+        INPUT_WRITE_SUMMARY: ${{ inputs.write-summary }}
       run: |
+        MCP_ARGS=(mcp-audit "$INPUT_PATH" --format sarif --output "$INPUT_MCP_SARIF_FILE")
+        if [ "$INPUT_WRITE_SUMMARY" = "true" ]; then
+          MCP_ARGS+=(--github-summary)
+        fi
         set +e
-        watchtower-eval mcp-audit "$INPUT_PATH" --format sarif --output "$INPUT_MCP_SARIF_FILE"
+        watchtower-eval "${MCP_ARGS[@]}"
         EXIT_CODE=$?
         set -e
         echo "exit_code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"

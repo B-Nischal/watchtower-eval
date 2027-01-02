@@ -57,6 +57,51 @@ def format_github_step_summary(report: ScanReport, max_rows: int = 20) -> str:
     return "\n".join(lines)
 
 
+def format_mcp_github_step_summary(result: dict[str, object], max_rows: int = 20) -> str:
+    """Render a compact Markdown MCP audit report for GitHub Actions Job Summaries."""
+    passed = bool(result.get("passed"))
+    status = "PASS" if passed else "FAIL (HIGH severity MCP findings)"
+    findings = result.get("findings")
+    findings_list = findings if isinstance(findings, list) else []
+    high_cnt = sum(1 for f in findings_list if isinstance(f, dict) and str(f.get("severity", "")).upper() == "HIGH")
+    med_cnt = sum(1 for f in findings_list if isinstance(f, dict) and str(f.get("severity", "")).upper() == "MEDIUM")
+    lines = [
+        f"## Watchtower Eval MCP Audit — {status}",
+        "",
+        f"- **Findings:** `{high_cnt}` HIGH · `{med_cnt}` MEDIUM · `{len(findings_list)}` total",
+        "",
+    ]
+    if findings_list:
+        lines.extend(
+            [
+                "| Severity | Rule | Location | Message |",
+                "| --- | --- | --- | --- |",
+            ]
+        )
+        for item in findings_list[:max_rows]:
+            if not isinstance(item, dict):
+                continue
+            sev = str(item.get("severity", "INFO")).upper()
+            rule = str(item.get("rule_id") or item.get("owasp_id") or "MCP")
+            fpath = str(item.get("file") or item.get("file_path") or ".")
+            line_no = item.get("line") or item.get("line_number") or 1
+            loc = f"{fpath}:{line_no}".replace("|", "\\|")
+            msg = str(item.get("message") or item.get("title") or "").replace("|", "\\|").replace("\n", " ")
+            lines.append(f"| **{sev}** | `{rule}` | `{loc}` | {msg} |")
+    else:
+        lines.append("No OWASP MCP security or SHA-256 schema rug-pull findings detected.")
+
+    lines.extend(
+        [
+            "",
+            "> **Try locally in 60s:** `pip install 'watchtower-eval[web]' && watchtower-eval demo` · "
+            "Need multi-repo MCP policy packs? Open a **Team Pilot** issue on `B-Nischal/watchtower-eval`.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def seed_demo_repo(base_dir: Path) -> Path:
     """Create a self-contained sample repository seeded with realistic AI-agent risks."""
     sample_repo = base_dir / "sample_repo"
@@ -217,6 +262,16 @@ def build_parser() -> argparse.ArgumentParser:
     audit_parser.add_argument("--report-md", default=None, help="Path to write Markdown audit scorecard.")
     audit_parser.add_argument("--update-pins", action="store_true", help="Refresh SHA-256 pins for current manifests.")
     audit_parser.add_argument("--json", action="store_true", dest="as_json", help="Alias for --format json.")
+    audit_parser.add_argument(
+        "--github-summary",
+        action="store_true",
+        help="Append a Markdown MCP audit table to $GITHUB_STEP_SUMMARY (or --summary-file).",
+    )
+    audit_parser.add_argument(
+        "--summary-file",
+        default=None,
+        help="Optional path to write the GitHub Step Summary Markdown (defaults to $GITHUB_STEP_SUMMARY).",
+    )
 
     # Subcommand 3: dashboard [--host ...] [--port ...] [--db-path ...] [--check-routes]
     dash_parser = subparsers.add_parser(
@@ -336,6 +391,14 @@ def main(argv: list[str] | None = None) -> int:
             out_path.write_text(rendered, encoding="utf-8")
         elif rendered:
             print(rendered)
+
+        if args.github_summary or args.summary_file:
+            summary_target = args.summary_file or os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+            if summary_target:
+                summary_path = Path(summary_target)
+                summary_path.parent.mkdir(parents=True, exist_ok=True)
+                with summary_path.open("a", encoding="utf-8") as sf:
+                    sf.write(format_mcp_github_step_summary(result))
 
         return 0 if result.get("passed") else 1
 
